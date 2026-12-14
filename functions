@@ -28,6 +28,32 @@ function updateFnmPack() {
     xargs -r npm i -g
 }
 
+# Open Dependabot alerts across your repos, one row per package with the version that fixes all of them
+# Skips archived repos and ones with alerts disabled (gh api fails on those)
+function depAlerts() {
+    local repo alerts
+    {
+        printf 'REPO\tSEVERITY\tPACKAGE\tTYPE\tFIXED_IN\tALERTS\n'
+        gh repo list --no-archived --limit 1000 --json nameWithOwner --jq '.[].nameWithOwner' |
+        while read -r repo; do
+            alerts=$(gh api --paginate "repos/$repo/dependabot/alerts?state=open" 2>/dev/null) || continue
+            jq -rs --arg repo "$repo" '
+                def rank: {critical: 0, high: 1, medium: 2, low: 3}[.] // 4;
+                add | group_by(.dependency.package.name)
+                | map({
+                    sev: (map(.security_advisory.severity) | min_by(rank)),
+                    pkg: .[0].dependency.package.name,
+                    type: .[0].dependency.relationship,
+                    fix: ((map(.security_vulnerability.first_patched_version.identifier // empty)
+                           | max_by(split(".") | map(tonumber? // 0))) // "none"),
+                    n: length
+                  })
+                | sort_by(.sev | rank)[]
+                | [$repo, .sev, .pkg, .type, .fix, .n] | @tsv' <<< "$alerts"
+        done
+    } | column -t -s $'\t'
+}
+
 
 #------------------------------------------------------
 #---------- Various C compiler functions ---------- {{{
