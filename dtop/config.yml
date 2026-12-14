@@ -1,0 +1,10 @@
+hosts:
+  - host: local
+
+icons: auto
+
+all: false
+
+sort: name
+
+stats_header: false
