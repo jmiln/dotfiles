@@ -29,14 +29,18 @@ function updateFnmPack() {
 }
 
 # Open Dependabot alerts across your repos, one row per package with the version that fixes all of them
-# Skips archived repos and ones with alerts disabled (gh api fails on those)
+# Skips archived repos and ones with alerts disabled; any other gh failure shows as an ERROR row
 function depAlerts() {
-    local repo alerts
+    local repo alerts msg
     {
         printf 'REPO\tSEVERITY\tPACKAGE\tTYPE\tFIXED_IN\tALERTS\n'
         gh repo list --no-archived --limit 1000 --json nameWithOwner --jq '.[].nameWithOwner' |
         while read -r repo; do
-            alerts=$(gh api --paginate "repos/$repo/dependabot/alerts?state=open" 2>/dev/null) || continue
+            if ! alerts=$(gh api --paginate "repos/$repo/dependabot/alerts?state=open" 2>/dev/null); then
+                msg=$(jq -r '.message // empty' <<< "$alerts" 2>/dev/null)
+                [[ $msg == *'alerts are disabled'* ]] || printf '%s\tERROR\t%s\n' "$repo" "${msg:-gh api request failed}"
+                continue
+            fi
             jq -rs --arg repo "$repo" '
                 def rank: {critical: 0, high: 1, medium: 2, low: 3}[.] // 4;
                 add | group_by(.dependency.package.name)
@@ -50,6 +54,43 @@ function depAlerts() {
                   })
                 | sort_by(.sev | rank)[]
                 | [$repo, .sev, .pkg, .type, .fix, .n] | @tsv' <<< "$alerts"
+        done
+    } | column -t -s $'\t'
+}
+
+# npm audit for the given dirs, or every local clone of your GitHub repos under ~ (3 levels deep)
+# Reads the local lockfile, so fixes show up before they're pushed and Dependabot rescans
+function depAudit() {
+    local dir lockfile login report
+    local -a dirs=("$@")
+    if (( ${#dirs[@]} == 0 )); then
+        login=$(gh api user --jq .login) || return 1
+        while IFS= read -r lockfile; do
+            dir=${lockfile%/package-lock.json}
+            git -C "$dir" remote get-url origin 2>/dev/null | rg -q "github\.com[:/]$login/" && dirs+=("$dir")
+        done < <(fd -t f -d 3 -E node_modules '^package-lock\.json$' ~ | sort)
+    fi
+    {
+        printf 'DIR\tSEVERITY\tPACKAGE\tTYPE\tVULNERABLE\tFIX\n'
+        for dir in "${dirs[@]}"; do
+            report=$(npm audit --json --prefix "$dir" 2>/dev/null)
+            [[ -n $report ]] || report='{"error": {"summary": "npm audit produced no output"}}'
+            jq -r --arg dir "$dir" --arg home "$HOME" '
+                def rank: {critical: 0, high: 1, moderate: 2, low: 3, info: 4}[.] // 5;
+                def fix:
+                    if . == true then "npm audit fix"
+                    elif . == false then "none"
+                    elif .isSemVerMajor then "breaking: \(.name)@\(.version)"
+                    else "\(.name)@\(.version)" end;
+                def truncate_range: if length > 30 then .[:27] + "..." else . end;
+                ($dir | if startswith($home) then "~" + .[($home | length):] else . end) as $label
+                | if .error then [$label, "ERROR", .error.summary]
+                  elif (.vulnerabilities | length) == 0 then [$label, "ok"]
+                  else [.vulnerabilities[]] | sort_by(.severity | rank)[]
+                      | [$label, .severity, .name, (if .isDirect then "direct" else "transitive" end),
+                         (.range | truncate_range), (.fixAvailable | fix)]
+                  end
+                | @tsv' <<< "$report"
         done
     } | column -t -s $'\t'
 }
