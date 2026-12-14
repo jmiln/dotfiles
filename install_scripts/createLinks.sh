@@ -96,6 +96,7 @@ declare -A LINKS=(
     ["$DOTFILES_DIR/bash/bashrc"]="$HOME/.bashrc"
     ["$DOTFILES_DIR/biome/biome.json"]="$HOME/.config/biome/biome.json"
     ["$DOTFILES_DIR/btop.conf"]="$HOME/.config/btop/btop.conf"
+    ["$DOTFILES_DIR/dtop/config.yml"]="$HOME/.config/dtop/config.yml"
     ["$DOTFILES_DIR/functions"]="$HOME/.config/scripts/.functions"
     ["$DOTFILES_DIR/git/gitconfig"]="$HOME/.gitconfig"
     ["$DOTFILES_DIR/htoprc"]="$HOME/.config/htop/htoprc"

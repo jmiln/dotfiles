@@ -1,0 +1,18 @@
+hosts:
+  - host: local
+
+icons: auto
+
+all: false
+
+sort: name
+
+hyperlinks: auto
+
+stats_header: false
+
+timestamps: true
+
+app_logos: true
+
+panes: false
